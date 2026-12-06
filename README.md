@@ -32,6 +32,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 - `POST /api/v1/deltas/apply`：增量余重事件校验与 WAL 落库
 - `POST /api/v1/index/publish`：构建压缩段并原子发布新索引世代
 - `POST /api/v1/index/rollback`：执行天气/晚点停运撤舱并发布回滚世代
+- `POST /api/v1/index/restore`：把误撤世代系统裁决恢复到撤舱前并签发恢复凭据（同场景重试幂等）
 - `POST /api/v1/routes/search`：按起讫站走廊、最小载重与温控条件检索可用车次
 - `POST /api/v1/compaction/sweep`：清理已停运或余重归零车厢墓碑
-- `GET /api/v1/audit/snapshot`：输出跨模块核验报告与世代历史
+- `GET /api/v1/audit/snapshot`：输出跨模块核验报告、恢复裁决依据与世代历史

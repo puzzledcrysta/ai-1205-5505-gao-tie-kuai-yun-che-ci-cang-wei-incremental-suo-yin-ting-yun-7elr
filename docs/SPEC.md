@@ -11,6 +11,7 @@
 - **走廊倒排段**：对经停站点序列 `station_chain` 的所有有向有序站对 `(i < j)` 建立倒排表 `"{origin}->{dest}"`，结合载重分桶边界 `[0, 200, 500, 1200, 3000, 8000]` 实现容量范围裁剪。
 - **世代切换与乐观锁**：每次索引发布在 SQLite WAL `BEGIN IMMEDIATE` 事务中校验 `expected_cas_version == actual_cas_version` 及生效区间 `[effective_start, effective_end)` 无重叠，输出确定性 SHA-256 `config_hash`。
 - **缓存失效**：`station_dual_index` 与 `parcel_route_search` 的查询缓存均绑定 `(config_hash, generation_tag)`；世代发布或停运回滚更新 `config_hash` 后自动清空旧缓存。
+- **误撤世代恢复**：恢复范围由系统裁决为「父代车厢池 − 回滚期间新撤舱」，裁决结果作为新世代在单个 `BEGIN IMMEDIATE` 事务内完成有效窗接回、指针 CAS 切换与误撤墓碑解除；世代链不连续导致窗口接不回时拒绝恢复（`RESTORE_WINDOW_UNJOINABLE`）且检索维持原一致状态；同一恢复场景重试命中首条 `RESTORE` 凭据幂等返回，不新增第二条凭据。
 
 ## 3. 排序打分、数值稳定与指标约定
 

@@ -161,7 +161,11 @@ class RailWalLedger:
                     reason_code TEXT NOT NULL,
                     affected_cars_json TEXT NOT NULL,
                     new_config_hash TEXT NOT NULL,
-                    created_ts INTEGER NOT NULL
+                    created_ts INTEGER NOT NULL,
+                    scenario_id TEXT NOT NULL DEFAULT '',
+                    voucher_kind TEXT NOT NULL DEFAULT 'ROLLBACK',
+                    cas_version INTEGER NOT NULL DEFAULT 0,
+                    detail_json TEXT NOT NULL DEFAULT '{}'
                 );
                 CREATE TABLE IF NOT EXISTS audit_journal (
                     audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,6 +177,17 @@ class RailWalLedger:
                 );
                 """
             )
+            voucher_cols = {
+                str(row["name"]) for row in conn.execute("PRAGMA table_info(rollback_vouchers)").fetchall()
+            }
+            for col_name, col_ddl in (
+                ("scenario_id", "scenario_id TEXT NOT NULL DEFAULT ''"),
+                ("voucher_kind", "voucher_kind TEXT NOT NULL DEFAULT 'ROLLBACK'"),
+                ("cas_version", "cas_version INTEGER NOT NULL DEFAULT 0"),
+                ("detail_json", "detail_json TEXT NOT NULL DEFAULT '{}'"),
+            ):
+                if col_name not in voucher_cols:
+                    conn.execute(f"ALTER TABLE rollback_vouchers ADD COLUMN {col_ddl}")
         finally:
             conn.close()
 
@@ -264,12 +279,17 @@ class RailWalLedger:
         affected_cars: list[str],
         new_config_hash: str,
         created_ts: int,
+        scenario_id: str = "",
+        voucher_kind: str = "ROLLBACK",
+        cas_version: int = 0,
+        detail: dict[str, Any] | None = None,
     ) -> None:
         with self._tx(immediate=True) as conn:
             conn.execute(
                 "INSERT INTO rollback_vouchers "
-                "(voucher_id, from_gen_id, to_gen_id, reason_code, affected_cars_json, new_config_hash, created_ts) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(voucher_id, from_gen_id, to_gen_id, reason_code, affected_cars_json, new_config_hash, "
+                "created_ts, scenario_id, voucher_kind, cas_version, detail_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     voucher_id,
                     from_gen_id,
@@ -278,13 +298,38 @@ class RailWalLedger:
                     json.dumps(affected_cars, ensure_ascii=False),
                     new_config_hash,
                     created_ts,
+                    scenario_id,
+                    voucher_kind,
+                    cas_version,
+                    json.dumps(detail or {}, sort_keys=True, ensure_ascii=False),
                 ),
             )
+
+    def fetch_voucher_by_scenario(
+        self,
+        scenario_id: str,
+        voucher_kind: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Return the first voucher recorded for a scenario (idempotent retry lookup)."""
+        sql = (
+            "SELECT voucher_id, from_gen_id, to_gen_id, reason_code, affected_cars_json, new_config_hash, "
+            "created_ts, scenario_id, voucher_kind, cas_version, detail_json "
+            "FROM rollback_vouchers WHERE scenario_id = ?"
+        )
+        params: list[Any] = [scenario_id]
+        if voucher_kind is not None:
+            sql += " AND voucher_kind = ?"
+            params.append(voucher_kind)
+        sql += " ORDER BY created_ts ASC, voucher_id ASC LIMIT 1"
+        with self._tx(immediate=False) as conn:
+            row = conn.execute(sql, params).fetchone()
+            return dict(row) if row is not None else None
 
     def fetch_rollbacks(self) -> list[dict[str, Any]]:
         with self._tx(immediate=False) as conn:
             rows = conn.execute(
-                "SELECT voucher_id, from_gen_id, to_gen_id, reason_code, affected_cars_json, new_config_hash, created_ts "
+                "SELECT voucher_id, from_gen_id, to_gen_id, reason_code, affected_cars_json, new_config_hash, "
+                "created_ts, scenario_id, voucher_kind, cas_version, detail_json "
                 "FROM rollback_vouchers ORDER BY created_ts ASC"
             ).fetchall()
             return [dict(r) for r in rows]

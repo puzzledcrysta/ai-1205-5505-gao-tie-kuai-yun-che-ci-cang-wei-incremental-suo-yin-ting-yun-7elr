@@ -27,6 +27,7 @@ class RailApiContext:
             {"method": "POST", "path": "/api/v1/deltas/apply", "summary": "Validate and ingest capacity deltas"},
             {"method": "POST", "path": "/api/v1/index/publish", "summary": "Ingest deltas and atomically publish generation"},
             {"method": "POST", "path": "/api/v1/index/rollback", "summary": "Withdraw suspended trains and publish rollback generation"},
+            {"method": "POST", "path": "/api/v1/index/restore", "summary": "Restore the pre-withdrawal generation of a mistaken rollback"},
             {"method": "POST", "path": "/api/v1/routes/search", "summary": "Query active dual-mode corridor index"},
             {"method": "POST", "path": "/api/v1/compaction/sweep", "summary": "Purge deleted train-car tombstones"},
             {"method": "GET", "path": "/api/v1/audit/snapshot", "summary": "Run cross-module parity audit"},
@@ -63,6 +64,7 @@ def make_handler_class(ctx: RailApiContext) -> type[BaseHTTPRequestHandler]:
                 ("POST", "/api/v1/deltas/apply"): self._post_deltas_apply,
                 ("POST", "/api/v1/index/publish"): self._post_index_publish,
                 ("POST", "/api/v1/index/rollback"): self._post_index_rollback,
+                ("POST", "/api/v1/index/restore"): self._post_index_restore,
                 ("POST", "/api/v1/routes/search"): self._post_routes_search,
                 ("POST", "/api/v1/compaction/sweep"): self._post_compaction_sweep,
                 ("GET", "/api/v1/audit/snapshot"): self._get_audit_snapshot,
@@ -146,6 +148,20 @@ def make_handler_class(ctx: RailApiContext) -> type[BaseHTTPRequestHandler]:
             )
             return HTTPStatus.OK, {"voucher": voucher.to_dict()}
 
+        def _post_index_restore(self) -> tuple[int, dict[str, Any]]:
+            body = self._read_json_body()
+            voucher, restore_audit = ctx.engine.restore_mistaken_rollback(
+                scenario_id=str(body["scenario_id"]),
+                mistaken_scenario_id=str(body["mistaken_scenario_id"]),
+                reason_code=str(body.get("reason_code", "MISTAKEN_ROLLBACK_RESTORE")),
+                triggered_ts=int(body["triggered_ts"]),
+                expected_cas_version=int(body["expected_cas_version"]),
+            )
+            return HTTPStatus.OK, {
+                "voucher": voucher.to_dict(),
+                "restore_audit": restore_audit.to_dict(),
+            }
+
         def _post_routes_search(self) -> tuple[int, dict[str, Any]]:
             body = self._read_json_body()
             queries = body.get("queries") or [body]
@@ -169,7 +185,11 @@ def make_handler_class(ctx: RailApiContext) -> type[BaseHTTPRequestHandler]:
             ptr = ctx.engine.gen_switcher.current_pointer()
             ts = int((ptr or {}).get("cas_version", 1)) * 1000
             report = ctx.engine.audit_current_state(ctx.last_search_results, recorded_ts=ts)
-            return HTTPStatus.OK, {"audit": report.to_dict(), "generations": [g.to_dict() for g in ctx.engine.gen_switcher.list_generations()]}
+            return HTTPStatus.OK, {
+                "audit": report.to_dict(),
+                "generations": [g.to_dict() for g in ctx.engine.gen_switcher.list_generations()],
+                "restore_audits": ctx.engine.auditor.list_restore_audits(),
+            }
 
     return RailParcelHttpHandler
 

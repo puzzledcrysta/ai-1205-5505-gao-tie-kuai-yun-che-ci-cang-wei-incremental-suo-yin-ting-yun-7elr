@@ -24,6 +24,26 @@ class CarPosting:
     seq_id: int
     capacity_bucket: int
 
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "CarPosting":
+        return cls(
+            car_key=str(raw["car_key"]),
+            train_no=str(raw["train_no"]),
+            origin_station=str(raw["origin_station"]),
+            dest_station=str(raw["dest_station"]),
+            station_chain=tuple(str(s) for s in raw["station_chain"]),
+            open_ts=int(raw["open_ts"]),
+            cutoff_ts=int(raw["cutoff_ts"]),
+            depart_ts=int(raw["depart_ts"]),
+            arrive_ts=int(raw["arrive_ts"]),
+            spare_kg=float(raw["spare_kg"]),
+            max_kg=float(raw["max_kg"]),
+            temp_controlled=bool(raw["temp_controlled"]),
+            cargo_tags=tuple(str(t) for t in raw["cargo_tags"]),
+            seq_id=int(raw["seq_id"]),
+            capacity_bucket=int(raw["capacity_bucket"]),
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "car_key": self.car_key,

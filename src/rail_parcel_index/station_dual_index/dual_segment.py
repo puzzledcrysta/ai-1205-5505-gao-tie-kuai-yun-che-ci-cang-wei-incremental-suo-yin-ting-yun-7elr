@@ -96,6 +96,61 @@ def build_dual_segment(
     )
 
 
+def build_segment_from_postings(
+    segment_id: str,
+    generation_tag: str,
+    config_hash: str,
+    postings: dict[str, CarPosting],
+    tombstones: set[str] | frozenset[str] = frozenset(),
+) -> DualIndexSegment:
+    """Rebuild corridor/tag/bucket inverted lists directly from an adjudicated car pool."""
+    live: dict[str, CarPosting] = {}
+    corridor_map: dict[str, list[str]] = defaultdict(list)
+    tag_map: dict[str, list[str]] = defaultdict(list)
+    bucket_map: dict[int, list[str]] = defaultdict(list)
+    total_spare = 0.0
+
+    for car_key in sorted(postings):
+        if car_key in tombstones:
+            continue
+        posting = postings[car_key]
+        live[car_key] = posting
+        total_spare += posting.spare_kg
+        chain = posting.station_chain
+        for i in range(len(chain)):
+            for j in range(i + 1, len(chain)):
+                corridor_map[f"{chain[i]}->{chain[j]}"].append(car_key)
+        for tag in posting.cargo_tags:
+            tag_map[tag].append(car_key)
+        bucket_map[posting.capacity_bucket].append(car_key)
+
+    corridor_frozen = {k: tuple(sorted(v)) for k, v in corridor_map.items()}
+    tag_frozen = {k: tuple(sorted(v)) for k, v in tag_map.items()}
+    bucket_frozen = {k: tuple(sorted(v)) for k, v in bucket_map.items()}
+    digest = compute_payload_sha256(
+        {
+            "segment_id": segment_id,
+            "generation_tag": generation_tag,
+            "config_hash": config_hash,
+            "car_keys": sorted(live),
+            "tombstones": sorted(tombstones),
+            "total_spare_kg": round(total_spare, 4),
+        }
+    )
+    return DualIndexSegment(
+        segment_id=segment_id,
+        generation_tag=generation_tag,
+        config_hash=config_hash,
+        postings=live,
+        corridor_inverted=corridor_frozen,
+        tag_inverted=tag_frozen,
+        capacity_buckets=bucket_frozen,
+        tombstones=frozenset(tombstones),
+        total_spare_kg=round(total_spare, 4),
+        segment_digest=digest,
+    )
+
+
 def intersect_segment_candidates(
     segment: DualIndexSegment,
     plan: SegmentQueryPlan,

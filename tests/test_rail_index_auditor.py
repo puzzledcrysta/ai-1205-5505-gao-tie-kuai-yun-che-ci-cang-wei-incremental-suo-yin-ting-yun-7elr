@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from rail_parcel_index.core import RailWalLedger
+from rail_parcel_index.delay_abort_rollback import RestoreDecision
 from rail_parcel_index.parcel_route_search.contracts import ParcelSearchResult, RankedTrainCar
 from rail_parcel_index.rail_index_auditor import RailIndexAuditorService
 from rail_parcel_index.station_dual_index.contracts import CarPosting, DualIndexSegment
@@ -110,6 +111,96 @@ class TestRailIndexAuditor(unittest.TestCase):
             history = auditor.list_audit_history()
             self.assertEqual(len(history), 1)
             self.assertEqual(history[0]["event_type"], "PARITY_AUDIT")
+
+    def _decision(self, readmitted=("G102#C08",), kept=()) -> RestoreDecision:
+        return RestoreDecision(
+            scenario_id="RS-1",
+            mistaken_voucher_id="RV-1-TO-2-abc",
+            restore_base_gen_id=1,
+            restored_gen_id=3,
+            displaced_gen_ids=(2,),
+            readmitted_cars=readmitted,
+            kept_suspended_cars=kept,
+            scope_rule="PARENT_POOL_MINUS_PERIOD_SUSPENSIONS",
+            full_restore_rejected_reason="full parent pool restore would re-release cars suspended during the rollback period",
+            mask_only_rejected_reason="masking period suspensions without republishing diverges from the parent generation ledger record",
+            window_start=1000,
+            window_end=5000,
+            window_rejoined=True,
+            decided_by="SYSTEM_ADJUDICATED",
+        )
+
+    def test_restore_audit_passes_and_states_basis(self) -> None:
+        auditor = RailIndexAuditorService()
+        rep = auditor.run_restore_audit(
+            decision=self._decision(),
+            segment=self._segment(),
+            tombstoned_keys=set(),
+            pointer_snapshot={"active_gen_id": 3, "config_hash": "hash-ok"},
+            search_results=[],
+            recorded_ts=1600,
+        )
+        self.assertTrue(rep.passed)
+        self.assertEqual(rep.restore_base_gen_id, 1)
+        self.assertEqual(rep.restored_gen_id, 3)
+        basis = rep.basis
+        self.assertEqual(basis["scope_rule"], "PARENT_POOL_MINUS_PERIOD_SUSPENSIONS")
+        self.assertEqual(basis["decided_by"], "SYSTEM_ADJUDICATED")
+        self.assertEqual(basis["readmitted_cars"], ["G102#C08"])
+        self.assertTrue(basis["window_rejoined"])
+        self.assertIn("full parent pool restore", basis["full_restore_rejected_reason"])
+        self.assertIn("masking period suspensions", basis["mask_only_rejected_reason"])
+
+    def test_restore_audit_flags_rereleased_period_suspension(self) -> None:
+        auditor = RailIndexAuditorService()
+        rep = auditor.run_restore_audit(
+            decision=self._decision(readmitted=(), kept=("G102#C08",)),
+            segment=self._segment(),
+            tombstoned_keys=set(),
+            pointer_snapshot={"active_gen_id": 3, "config_hash": "hash-ok"},
+            search_results=[],
+            recorded_ts=1600,
+        )
+        self.assertFalse(rep.passed)
+        codes = {i.code for i in rep.issues}
+        self.assertIn("RESTORE_SUSPENDED_RERELEASED", codes)
+        self.assertIn("RESTORE_SUSPENDED_TOMBSTONE_LOST", codes)
+
+    def test_restore_audit_flags_pointer_mismatch_and_unrejoined_window(self) -> None:
+        auditor = RailIndexAuditorService()
+        decision = self._decision()
+        decision = RestoreDecision(**{**decision.__dict__, "window_rejoined": False})
+        rep = auditor.run_restore_audit(
+            decision=decision,
+            segment=self._segment(),
+            tombstoned_keys=set(),
+            pointer_snapshot={"active_gen_id": 2, "config_hash": "hash-ok"},
+            search_results=[],
+            recorded_ts=1600,
+        )
+        self.assertFalse(rep.passed)
+        codes = {i.code for i in rep.issues}
+        self.assertIn("RESTORE_POINTER_GEN_MISMATCH", codes)
+        self.assertIn("RESTORE_WINDOW_NOT_REJOINED", codes)
+
+    def test_restore_audit_persists_to_sqlite_wal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = RailWalLedger(Path(tmp) / "audit-restore.db")
+            auditor = RailIndexAuditorService(ledger=ledger)
+            auditor.run_restore_audit(
+                decision=self._decision(),
+                segment=self._segment(),
+                tombstoned_keys=set(),
+                pointer_snapshot={"active_gen_id": 3, "config_hash": "hash-ok"},
+                search_results=[],
+                recorded_ts=1600,
+            )
+            history = auditor.list_audit_history()
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["event_type"], "RESTORE_AUDIT")
+            restores = auditor.list_restore_audits()
+            self.assertEqual(len(restores), 1)
+            self.assertEqual(restores[0]["basis"]["scope_rule"], "PARENT_POOL_MINUS_PERIOD_SUSPENSIONS")
 
 
 if __name__ == "__main__":

@@ -68,6 +68,22 @@ def run_demo(db_path: str | None = None, snapshot_dir: str | None = None) -> dic
         res_v2 = engine.search_queries(queries_doc["queries"], use_cache=True)
         audit_report = engine.audit_current_state(res_v2, recorded_ts=int(scen["triggered_ts"]) + 10)
 
+        restore_voucher, restore_audit = engine.restore_mistaken_rollback(
+            scenario_id=f"{scen['scenario_id']}-RESTORE",
+            mistaken_scenario_id=scen["scenario_id"],
+            reason_code="MISTAKEN_SLEET_ABORT_RESTORE",
+            triggered_ts=int(scen["triggered_ts"]) + 20,
+            expected_cas_version=voucher.cas_version,
+        )
+        res_v3 = engine.search_queries(queries_doc["queries"], use_cache=True)
+        replay_voucher, _ = engine.restore_mistaken_rollback(
+            scenario_id=f"{scen['scenario_id']}-RESTORE",
+            mistaken_scenario_id=scen["scenario_id"],
+            reason_code="MISTAKEN_SLEET_ABORT_RESTORE",
+            triggered_ts=int(scen["triggered_ts"]) + 20,
+            expected_cas_version=voucher.cas_version,
+        )
+
         return {
             "mode": "demo",
             "accepted_delta_count": len(batch.accepted_events),
@@ -84,6 +100,11 @@ def run_demo(db_path: str | None = None, snapshot_dir: str | None = None) -> dic
             "v2_cache_invalidated": all(not r.cache_hit for r in res_v2),
             "v2_shh_bjp_cars": [c.car_key for c in res_v2[0].ranked_cars],
             "audit": audit_report.to_dict(),
+            "restore_voucher": restore_voucher.to_dict(),
+            "restore_audit": restore_audit.to_dict(),
+            "restore_retry_same_voucher": replay_voucher.voucher_id == restore_voucher.voucher_id,
+            "v3_cache_invalidated": all(not r.cache_hit for r in res_v3),
+            "v3_shh_bjp_cars": [c.car_key for c in res_v3[0].ranked_cars],
         }
     finally:
         if tmp_dir is not None:
@@ -186,6 +207,13 @@ def main(argv: list[str] | None = None) -> int:
     p_rb.add_argument("--cas-version", type=int, required=True)
     p_rb.add_argument("--triggered-ts", type=int, required=True)
 
+    p_rs = sub.add_parser("restore-rollback", help="Restore a mistakenly withdrawn generation on an existing WAL database")
+    p_rs.add_argument("--scenario-id", required=True)
+    p_rs.add_argument("--mistaken-scenario-id", required=True)
+    p_rs.add_argument("--reason-code", default="MISTAKEN_ROLLBACK_RESTORE")
+    p_rs.add_argument("--cas-version", type=int, required=True)
+    p_rs.add_argument("--triggered-ts", type=int, required=True)
+
     args = parser.parse_args(argv)
 
     if args.command == "demo":
@@ -241,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             if tmp_dir is not None:
                 tmp_dir.cleanup()
-    else:
+    elif args.command == "rollback-delay":
         engine, tmp_dir = _build_engine(args.db_path, args.snapshot_dir)
         try:
             deltas_doc = engine.load_sample_json("train_capacity_deltas.json")
@@ -264,6 +292,30 @@ def main(argv: list[str] | None = None) -> int:
                 effective_end=obs_ts + 7200,
             )
             payload = voucher.to_dict()
+        finally:
+            if tmp_dir is not None:
+                tmp_dir.cleanup()
+    else:
+        engine, tmp_dir = _build_engine(args.db_path, args.snapshot_dir)
+        try:
+            deltas_doc = engine.load_sample_json("train_capacity_deltas.json")
+            obs_ts = int(deltas_doc["observation_ts"])
+            if engine.gen_switcher.current_pointer() is None:
+                engine.ingest_and_publish(
+                    raw_deltas=deltas_doc["deltas"],
+                    observation_ts=obs_ts,
+                    version_tag="cli-init",
+                    effective_start=obs_ts,
+                    effective_end=obs_ts + 7200,
+                )
+            voucher, restore_audit = engine.restore_mistaken_rollback(
+                scenario_id=args.scenario_id,
+                mistaken_scenario_id=args.mistaken_scenario_id,
+                reason_code=args.reason_code,
+                triggered_ts=args.triggered_ts,
+                expected_cas_version=args.cas_version,
+            )
+            payload = {"voucher": voucher.to_dict(), "restore_audit": restore_audit.to_dict()}
         finally:
             if tmp_dir is not None:
                 tmp_dir.cleanup()

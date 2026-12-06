@@ -14,10 +14,19 @@ from rail_parcel_index.core import (
     compute_payload_sha256,
     load_rail_policy,
 )
-from rail_parcel_index.delay_abort_rollback import DelayAbortRollbackService, RollbackRequest, RollbackVoucher
+from rail_parcel_index.delay_abort_rollback import (
+    DelayAbortRollbackService,
+    RestoreRequest,
+    RollbackRequest,
+    RollbackVoucher,
+)
 from rail_parcel_index.parcel_route_search import ParcelRouteSearchService, ParcelSearchQuery, ParcelSearchResult
 from rail_parcel_index.rail_gen_switcher import GenerationSwitchResult, RailGenSwitcherService
-from rail_parcel_index.rail_index_auditor import ParityAuditReport, RailIndexAuditorService
+from rail_parcel_index.rail_index_auditor import (
+    ParityAuditReport,
+    RailIndexAuditorService,
+    RestoreAuditReport,
+)
 from rail_parcel_index.station_dual_index import DualIndexSegment, StationDualIndexService
 from rail_parcel_index.train_delta_stream import DeltaBatchSummary, TrainDeltaStreamService
 
@@ -165,6 +174,63 @@ class RailParcelIndexEngine:
         )
         self._active_segment = new_seg
         return voucher
+
+    def restore_mistaken_rollback(
+        self,
+        scenario_id: str,
+        mistaken_scenario_id: str,
+        reason_code: str,
+        triggered_ts: int,
+        expected_cas_version: int,
+    ) -> tuple[RollbackVoucher, RestoreAuditReport]:
+        """Restore the pre-withdrawal generation of a mistaken rollback scenario.
+
+        The restored segment and the generation pointer switch in one shot; the
+        truncated effective window is rejoined atomically, and the audit report
+        records the system-adjudicated restore scope. Retrying the same
+        scenario returns the first restore voucher without persisting a second.
+        """
+        if self._active_segment is None:
+            raise RailIndexError("INDEX_NOT_PUBLISHED", "no active segment to restore")
+        req = RestoreRequest(
+            scenario_id=scenario_id,
+            mistaken_scenario_id=mistaken_scenario_id,
+            reason_code=reason_code,
+            triggered_ts=triggered_ts,
+            expected_cas_version=expected_cas_version,
+        )
+        parent_postings = None
+        if self.rollback_ctrl.find_restore_voucher(scenario_id) is None:
+            mistaken = self.rollback_ctrl.find_rollback_voucher(mistaken_scenario_id)
+            if mistaken is None:
+                raise RailIndexError(
+                    "MISTAKEN_ROLLBACK_NOT_FOUND",
+                    f"no rollback voucher recorded for scenario {mistaken_scenario_id}",
+                )
+            parent_postings = self.gen_switcher.load_generation_postings(int(mistaken["from_gen_id"]))
+            if parent_postings is None:
+                raise RailIndexError(
+                    "RESTORE_SNAPSHOT_MISSING",
+                    "pre-withdrawal generation snapshot is required for restore adjudication",
+                )
+        execution = self.rollback_ctrl.restore_mistaken_rollback(
+            active_segment=self._active_segment,
+            request=req,
+            parent_postings=parent_postings,
+        )
+        if execution.segment is not None:
+            self._active_segment = execution.segment
+        tomb_keys = {t.car_key for t in self.compactor.list_registered_tombstones()}
+        report = self.auditor.run_restore_audit(
+            decision=execution.decision,
+            segment=self._active_segment,
+            tombstoned_keys=tomb_keys,
+            pointer_snapshot=self.gen_switcher.current_pointer(),
+            search_results=[],
+            recorded_ts=triggered_ts,
+            persist=not execution.replayed,
+        )
+        return execution.voucher, report
 
     def audit_current_state(
         self,
