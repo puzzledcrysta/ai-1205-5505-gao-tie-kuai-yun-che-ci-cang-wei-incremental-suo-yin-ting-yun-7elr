@@ -1,0 +1,29 @@
+{
+  "scenarios": [
+    {
+      "scenario_id": "SCEN-ICE-SLEET-G12",
+      "reason_code": "WEATHER_SLEET_ABORT",
+      "affected_trains": ["G12"],
+      "affected_corridor": "SHH-BJP",
+      "triggered_ts": 1765008100,
+      "future_leakage_probe": {
+        "seq_id": 1099,
+        "train_no": "G102",
+        "car_no": "C08",
+        "origin_station": "SHH",
+        "dest_station": "BJP",
+        "intermediate_stops": ["NJH"],
+        "open_ts": 1765004400,
+        "cutoff_ts": 1765011600,
+        "depart_ts": 1765013400,
+        "arrive_ts": 1765029600,
+        "reported_ts": 1765019999,
+        "spare_kg": 2500.0,
+        "max_kg": 2500.0,
+        "temp_controlled": true,
+        "cargo_tags": ["pharma_cold"],
+        "op": "UPSERT"
+      }
+    }
+  ]
+}

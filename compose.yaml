@@ -1,0 +1,17 @@
+services:
+  rail-parcel-index:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      PYTHONPATH: /app/src
+      RAIL_INDEX_DB: /app/data/rail_index.db
+      RAIL_INDEX_SNAPSHOT_DIR: /app/data/snapshots
+      RAIL_INDEX_CONFIG: /app/configs/rail_index_config.json
+    ports:
+      - "${PORT:-18505}:8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

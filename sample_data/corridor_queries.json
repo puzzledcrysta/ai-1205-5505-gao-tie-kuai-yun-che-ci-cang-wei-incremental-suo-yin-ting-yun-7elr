@@ -1,0 +1,44 @@
+{
+  "queries": [
+    {
+      "query_id": "Q-SHH-BJP-01",
+      "origin_station": "SHH",
+      "dest_station": "BJP",
+      "min_kg": 800.0,
+      "request_ts": 1765008000,
+      "require_temp_control": true,
+      "required_tags": ["pharma_cold"],
+      "relevant_cars": ["G12#C04", "G102#C08"]
+    },
+    {
+      "query_id": "Q-SHH-NJH-02",
+      "origin_station": "SHH",
+      "dest_station": "NJH",
+      "min_kg": 300.0,
+      "request_ts": 1765008000,
+      "require_temp_control": false,
+      "required_tags": ["express_box"],
+      "relevant_cars": ["G102#C08", "G12#C04"]
+    },
+    {
+      "query_id": "Q-GZQ-WHN-03",
+      "origin_station": "GZQ",
+      "dest_station": "WHN",
+      "min_kg": 500.0,
+      "request_ts": 1765008000,
+      "require_temp_control": false,
+      "required_tags": ["fresh_fruit"],
+      "relevant_cars": ["G356#C02"]
+    },
+    {
+      "query_id": "Q-EMPTY-04",
+      "origin_station": "XNN",
+      "dest_station": "LHW",
+      "min_kg": 5000.0,
+      "request_ts": 1765008000,
+      "require_temp_control": true,
+      "required_tags": ["pharma_cold"],
+      "relevant_cars": []
+    }
+  ]
+}

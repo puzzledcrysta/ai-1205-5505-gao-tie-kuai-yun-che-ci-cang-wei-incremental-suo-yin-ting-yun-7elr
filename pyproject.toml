@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rail_parcel_index"
+version = "0.1.0"
+description = "High-speed rail parcel capacity incremental index and suspension rollback engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+rail-parcel-index = "rail_parcel_index.cli:main"

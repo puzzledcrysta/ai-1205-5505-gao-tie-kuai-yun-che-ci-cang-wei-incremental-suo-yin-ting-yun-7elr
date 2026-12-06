@@ -1,0 +1,13 @@
+{
+  "policy_id": "rail-express-2026q4",
+  "capacity_buckets_kg": [0, 200, 500, 1200, 3000, 8000],
+  "tombstone_compaction_threshold": 0.25,
+  "softmax_temperature": 0.85,
+  "scoring_weights": {
+    "spare_weight_ratio": 0.42,
+    "transit_speed_score": 0.33,
+    "cutoff_margin_score": 0.25
+  },
+  "default_horizon_lead_sec": 900,
+  "rollback_grace_window_sec": 1800
+}
